@@ -21,7 +21,8 @@ Exports are named `jobhunt-export-YYYY-MM-DD.json` and are git-ignored so they d
 | To-Do | Tasks with due date, priority and status; quick-add box |
 | Calendar | Interviews, coffee chats, meetings, recruiting events, assignments, club and personal items for the next 30 days |
 | Jobs | Applications by status (Saved → Applied → Interviewing → Offer, or Rejected/Closed) and type (Full-time, Internship, Fellowship) with one-tap status moves |
-| Outreach | Contacts grouped by stage (Request sent, Accepted, Replied); flags accepted contacts with no reply after 7 days |
+| Maybe | Weak-fit postings kept aside; save one as a job or dismiss it |
+| Outreach | Contacts grouped by stage (Request sent, Accepted, Replied); flags accepted contacts with no reply after 7 days until a follow-up is marked sent |
 | Target Orgs | Organizations by tier, why they fit, current status, careers links, new-posting flag |
 | Resources & Events | Job boards, newsletters, programs and events |
 | Deadlines | Upcoming and past application, scholarship and event deadlines |
@@ -34,6 +35,7 @@ Exports are named `jobhunt-export-YYYY-MM-DD.json` and are git-ignored so they d
 | Collection | Fields |
 | --- | --- |
 | `applications` | `org`, `role`, `job_type`, `location`, `source`, `status`, `date_applied`, `last_update`, `deadline`, `pinned`, `link`, `notes` |
+| `maybes` | `org`, `role`, `location`, `status`, `found`, `link`, `reason`, `notes` |
 | `outreach` | `name`, `org`, `role_title`, `channel`, `stage`, `date_contacted`, `last_contact`, `next_step`, `notes`, `archived` |
 | `orgs` | `org`, `tier` (`1`, `2`, `pipeline`), `why_it_fits`, `current_status`, `check_back`, `careers_url`, `new_posting_flag`, `notes`, `archived` |
 | `resources` | `name`, `type` (`job board`, `newsletter`, `event`, `program`), `date`, `url`, `notes`, `archived` |

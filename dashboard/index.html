@@ -217,6 +217,7 @@ dialog .df{padding:12px 20px 16px;border-top:1px solid var(--line);display:flex;
     <button role="tab" data-tab="todos">To-Do<span class="n" id="n-todos"></span></button>
     <button role="tab" data-tab="events">Calendar<span class="n" id="n-events"></span></button>
     <button role="tab" data-tab="applications">Jobs<span class="n" id="n-applications"></span></button>
+    <button role="tab" data-tab="maybes">Maybe<span class="n" id="n-maybes"></span></button>
     <button role="tab" data-tab="outreach">Outreach<span class="n" id="n-outreach"></span></button>
     <button role="tab" data-tab="orgs">Target Orgs<span class="n" id="n-orgs"></span></button>
     <button role="tab" data-tab="resources">Resources &amp; Events<span class="n" id="n-resources"></span></button>
@@ -230,6 +231,7 @@ dialog .df{padding:12px 20px 16px;border-top:1px solid var(--line);display:flex;
   <section id="p-todos" data-panel="todos" hidden></section>
   <section id="p-events" data-panel="events" hidden></section>
   <section id="p-applications" data-panel="applications" hidden></section>
+  <section id="p-maybes" data-panel="maybes" hidden></section>
   <section id="p-outreach" data-panel="outreach" hidden></section>
   <section id="p-orgs" data-panel="orgs" hidden></section>
   <section id="p-resources" data-panel="resources" hidden></section>
@@ -264,6 +266,11 @@ const SCHEMA={
     ["date_applied","Date applied","date",{half:1}],["last_update","Last update","date",{half:1}],
     ["deadline","Apply by","date",{half:1}],["pinned","Pin to top of Jobs","checkbox",{half:1}],
     ["link","Link","url"],["notes","Notes","textarea"]]},
+  maybes:{one:"maybe job",fields:[
+    ["org","Organization","text",{req:1,half:1}],["role","Role","text",{req:1,half:1}],
+    ["location","Location","text",{half:1}],["status","Status","select",{opts:["Maybe","Promoted","Dismissed"],half:1}],
+    ["found","Found on","date",{half:1}],["link","Link","url",{half:1}],
+    ["reason","Why it missed","textarea"],["notes","Notes","textarea"]]},
   outreach:{one:"contact",fields:[
     ["name","Name","text",{req:1,half:1}],["org","Organization","text",{half:1}],
     ["role_title","Role / title","text",{half:1}],["channel","Channel","select",{opts:["","LinkedIn","email","Handshake","in person"],half:1}],
@@ -294,9 +301,9 @@ const SCHEMA={
     ["notes","Notes","textarea"],["archived","Archived","checkbox"]]}
 };
 const COLS=Object.keys(SCHEMA);
-const state={applications:[],outreach:[],orgs:[],resources:[],deadlines:[],certs:[],todos:[],events:[],settings:null};
+const state={maybes:[],applications:[],outreach:[],orgs:[],resources:[],deadlines:[],certs:[],todos:[],events:[],settings:null};
 const loaded={};
-const ui={tab:"overview",appFilter:"Saved",appType:"All",appSortDesc:true,outQuery:"",todoShowDone:false,calKinds:null,showArch:{outreach:false,orgs:false,resources:false,deadlines:false,certs:false,todos:false,events:false}};
+const ui={tab:"overview",appFilter:"Saved",appType:"All",appSortDesc:true,outQuery:"",todoShowDone:false,calKinds:null,showArch:{maybes:false,outreach:false,orgs:false,resources:false,deadlines:false,certs:false,todos:false,events:false}};
 let db=null,readOnly=false,unavailable=false;
 
 const $=s=>document.querySelector(s);
@@ -312,7 +319,9 @@ function whenClass(d){const n=diff(today(),d);if(n==null||n<0)return "";return n
 const active=(col)=>state[col].filter(r=>!r.archived);
 const jobType=a=>a.job_type||(/\bintern(ship)?\b|co-op/i.test(a.role||"")?"Internship":"Full-time");
 const stageOf=o=>STAGES.includes(o.stage)?o.stage:(o.replied==="yes"?"Replied":"Request sent");
-function needsFollowUp(r){if(r.archived||stageOf(r)!=="Accepted"||!(r.last_contact||r.date_contacted))return false;const n=diff(r.last_contact||r.date_contacted,today());return n!=null&&n>=7}
+const followSent=r=>r.followup_sent===true||/follow-?up sent/i.test(r.next_step||"");
+const followDrafted=r=>!followSent(r)&&/follow-?up drafted/i.test(r.next_step||"");
+function needsFollowUp(r){if(r.archived||stageOf(r)!=="Accepted"||followSent(r)||!(r.last_contact||r.date_contacted))return false;const n=diff(r.last_contact||r.date_contacted,today());return n!=null&&n>=7}
 function staleRequest(r){if(r.archived||stageOf(r)!=="Request sent"||!r.date_contacted)return false;const n=diff(r.date_contacted,today());return n!=null&&n>21}
 function upcoming(){const t=today();return active("deadlines").filter(d=>d.date&&d.date>=t).sort((a,b)=>a.date.localeCompare(b.date))}
 const canWrite=()=>!!db&&!readOnly&&!unavailable;
@@ -348,7 +357,7 @@ function renderOverview(){
   html+=`<h3 class="label">Jobs by status</h3><div class="statusbar">${counts.map(([st,c])=>`<button data-goto-status="${st}"><span class="pill dot s-${st}">${st}</span><span class="c">${c}</span></button>`).join("")}</div>`;
   html+=`<h3 class="label">Outreach funnel</h3>${funnel(sc)}`;
   html+=`<h3 class="label">Next 5 deadlines</h3><div class="list">${up.slice(0,5).map(dlRow).join("")||`<div class="empty">No upcoming deadlines.</div>`}</div>`;
-  if(fu.length)html+=`<h3 class="label">Nudge these contacts<span class="hint">accepted 7+ days ago, no reply</span></h3><div class="list">${fu.map(outRow).join("")}</div>`;
+  if(fu.length)html+=`<h3 class="label">Nudge these contacts<span class="hint">accepted 7+ days ago, no reply, no follow-up sent yet</span></h3><div class="list">${fu.map(outRow).join("")}</div>`;
   $("#p-overview").innerHTML=html;
 }
 function funnel(sc){
@@ -392,15 +401,52 @@ function renderApplications(){
     ${L||`<div class="list">${rows.map(appRow).join("")||`<div class="empty">Nothing here with this status${ui.appType!=="All"?" and type":""}.</div>`}</div>`}`;
 }
 
+ui.maybeFilter="Maybe";
+function renderMaybes(){
+  const L=loading("maybes");const st=m=>m.status||"Maybe";
+  const counts={Maybe:0,Promoted:0,Dismissed:0};state.maybes.forEach(m=>counts[st(m)]=(counts[st(m)]||0)+1);
+  const rows=state.maybes.filter(m=>st(m)===ui.maybeFilter).sort((a,b)=>(b.found||"").localeCompare(a.found||"")||(a.org||"").localeCompare(b.org||""));
+  const row=m=>`<div class="row ${st(m)==="Dismissed"?"dim":""}">
+    <button class="title" data-edit="maybes:${esc(m.id)}">${esc(m.org)} <span class="role">· ${esc(m.role)}</span></button>
+    <div class="side"><span class="pill ${st(m)==="Promoted"?"ok":""}">${esc(st(m))}</span></div>
+    <div class="meta">${m.location?`<span>${esc(m.location)}</span>`:""}${m.found?`<span>Found <span class="mono">${esc(m.found)}</span></span>`:""}${link(m.link,"Posting")}</div>
+    ${m.reason?`<div class="notes"><b>Why it missed:</b> ${esc(m.reason)}</div>`:""}
+    ${canWrite()&&st(m)==="Maybe"?`<div class="acts"><button class="qa go" data-maybe-promote="${esc(m.id)}">Save as job</button><button class="qa quiet" data-maybe-dismiss="${esc(m.id)}">Dismiss</button></div>`:canWrite()&&st(m)==="Dismissed"?`<div class="acts"><button class="qa quiet" data-maybe-reopen="${esc(m.id)}">Reopen</button></div>`:""}</div>`;
+  $("#p-maybes").innerHTML=`<div class="sec-head"><h2>Maybe</h2>${addBtn("maybes")}</div>
+    <p class="note" style="margin:0 0 10px">Jobs the daily scrape found that are open to you but a weak fit (Tier C). Not saved as applications. "Save as job" moves one to Jobs as a Tier B stretch; Dismiss hides it.</p>
+    <div class="toolbar">${["Maybe","Promoted","Dismissed"].map(s=>`<button class="chip" data-maybe-filter="${s}" aria-pressed="${ui.maybeFilter===s}">${s}<span class="c">${counts[s]||0}</span></button>`).join("")}</div>
+    ${L||`<div class="list">${rows.map(row).join("")||`<div class="empty">Nothing here.</div>`}</div>`}`;
+}
+async function maybeMove(id,to){
+  const m=state.maybes.find(r=>r.id===id);if(!m||!canWrite())return;const now=new Date().toISOString();const prev=m.status||"Maybe";
+  try{
+    if(to==="Promoted"){
+      const dup=state.applications.find(a=>(a.org||"").toLowerCase()===(m.org||"").toLowerCase()&&(a.role||"").toLowerCase()===(m.role||"").toLowerCase());
+      if(!dup)await db.collection("applications").add({org:m.org,role:m.role,job_type:"Full-time",location:m.location||"",source:"",date_applied:"",status:"Saved",last_update:today(),deadline:"",pinned:false,link:m.link||"",notes:"Track: from Maybe list | Tier B stretch. Missed because: "+(m.reason||"n/a"),created_at:now,updated_at:now});
+    }
+    await db.doc("maybes/"+id).update({status:to,updated_at:now});
+    toast(to==="Promoted"?`Saved to Jobs: ${m.org}`:`${to}: ${m.org}`,async()=>{try{await db.doc("maybes/"+id).update({status:prev,updated_at:new Date().toISOString()});toast("Undone")}catch(e){toast("Couldn't undo.")}});
+  }catch(e){toast("Couldn't save right now. Try again in a moment.")}
+}
+
 const OUT_ACTIONS={"Request sent":[["Accepted","Accepted","go"],["Replied","Replied",""]],"Accepted":[["Replied","Replied","go"]],"Replied":[]};
 function outRow(o){
   const st=stageOf(o);const fu=needsFollowUp(o);const stale=staleRequest(o);const acts=canWrite()&&!o.archived?(OUT_ACTIONS[st]||[]):[];
   return `<div class="row ${o.archived?"dim":""}">
     <button class="title" data-edit="outreach:${esc(o.id)}">${esc(o.name)} <span class="role">· ${esc([o.role_title,o.org].filter(Boolean).join(", "))}</span></button>
-    <div class="side">${fu?`<span class="pill warn">Nudge</span>`:""}${stale?`<span class="pill warn">3+ wks pending</span>`:""}<span class="pill ${st==="Replied"?"ok":st==="Accepted"?"info":""}">${st}</span>${o.archived?`<span class="pill s-Archived">Archived</span>`:""}</div>
+    <div class="side">${fu?`<span class="pill warn">${followDrafted(o)?"Send follow-up":"Nudge"}</span>`:""}${st==="Accepted"&&followSent(o)?`<span class="pill">Follow-up sent</span>`:""}${stale?`<span class="pill warn">3+ wks pending</span>`:""}<span class="pill ${st==="Replied"?"ok":st==="Accepted"?"info":""}">${st}</span>${o.archived?`<span class="pill s-Archived">Archived</span>`:""}</div>
     <div class="meta">${o.channel?`<span>${esc(o.channel)}</span>`:`<span>Channel TBD</span>`}${o.date_contacted?`<span>Contacted <span class="mono">${esc(o.date_contacted)}</span></span>`:`<span>Not contacted yet</span>`}${o.last_contact&&o.last_contact!==o.date_contacted?`<span>Last contact <span class="mono">${esc(o.last_contact)}</span></span>`:""}</div>
     ${o.next_step?`<div class="notes"><b>Next:</b> ${esc(o.next_step)}</div>`:""}${o.notes?`<div class="notes">${esc(o.notes)}</div>`:""}
-    ${acts.length?`<div class="acts">${acts.map(([to,label,cls])=>`<button class="qa ${cls}" data-stage-move="${esc(o.id)}" data-to="${to}">Mark ${label}</button>`).join("")}</div>`:""}</div>`;
+    ${acts.length?`<div class="acts">${acts.map(([to,label,cls])=>`<button class="qa ${cls}" data-stage-move="${esc(o.id)}" data-to="${to}">Mark ${label}</button>`).join("")}${st==="Accepted"&&!followSent(o)&&canWrite()&&!o.archived?`<button class="qa" data-fu-sent="${esc(o.id)}">Mark follow-up sent</button>`:""}</div>`:""}</div>`;
+}
+async function markFollowSent(id,btn){
+  const o=state.outreach.find(r=>r.id===id);if(!o||!canWrite())return;
+  const prev={next_step:o.next_step||"",last_contact:o.last_contact||""};
+  const patch={next_step:`Follow-up sent ${today()}. No more follow-ups; wait for a reply.`,last_contact:today(),updated_at:new Date().toISOString()};
+  if(btn)btn.disabled=true;
+  try{await db.doc("outreach/"+id).update(patch);
+    toast(`${o.name}: follow-up sent`,async()=>{try{await db.doc("outreach/"+id).update(Object.assign({},prev,{updated_at:new Date().toISOString()}));toast("Undone")}catch(e){toast("Couldn't undo. Edit the contact to fix it.")}});
+  }catch(e){if(btn)btn.disabled=false;toast("Couldn't save right now. Try again in a moment.")}
 }
 function renderOutreach(){
   const L=loading("outreach");const q=ui.outQuery.trim().toLowerCase();
@@ -411,7 +457,7 @@ function renderOutreach(){
   const body=groups.map(([st,label,hint])=>{const g=rows.filter(o=>stageOf(o)===st).sort(by);return `<h3 class="label" id="stage-${st.replace(/\s/g,"-")}">${label} · ${g.length}<span class="hint">${hint}</span></h3><div class="list">${g.map(outRow).join("")||`<div class="empty">${q?"No matches.":"No one here yet."}</div>`}</div>`}).join("");
   $("#p-outreach").innerHTML=`<div class="sec-head"><h2>Outreach</h2>${addBtn("outreach")}</div>
     ${funnel(sc)}
-    <div class="toolbar" style="margin-top:12px"><input class="search" id="out-search" type="search" placeholder="Search name or org" value="${esc(ui.outQuery)}" aria-label="Search contacts"><span class="note">"Nudge" = accepted 7+ days ago with no reply.</span><span class="spacer"></span>${archToggle("outreach")}</div>
+    <div class="toolbar" style="margin-top:12px"><input class="search" id="out-search" type="search" placeholder="Search name or org" value="${esc(ui.outQuery)}" aria-label="Search contacts"><span class="note">"Nudge" = accepted 7+ days ago, no reply, and no follow-up sent yet.</span><span class="spacer"></span>${archToggle("outreach")}</div>
     ${L||body}`;
 }
 
@@ -564,8 +610,8 @@ function overviewWidgets(){
 
 function render(){
   $("#today").textContent=today();
-  COLS.forEach(c=>{const n=c==="applications"?state[c].filter(a=>a.status!=="Closed").length:c==="todos"?state.todos.filter(todoOpen).length:c==="events"?active("events").filter(e=>e.date>=today()&&e.date<=plusDays(today(),7)).length:active(c).length;$("#n-"+c).textContent=loaded[c]?n:""});
-  renderOverview();renderTodos();renderEvents();renderApplications();renderOutreach();renderOrgs();renderResources();renderDeadlines();renderCerts();
+  COLS.forEach(c=>{const n=c==="maybes"?state.maybes.filter(m=>(m.status||"Maybe")==="Maybe").length:c==="applications"?state[c].filter(a=>a.status!=="Closed").length:c==="todos"?state.todos.filter(todoOpen).length:c==="events"?active("events").filter(e=>e.date>=today()&&e.date<=plusDays(today(),7)).length:active(c).length;$("#n-"+c).textContent=loaded[c]?n:""});
+  renderOverview();renderTodos();renderEvents();renderApplications();renderMaybes();renderOutreach();renderOrgs();renderResources();renderDeadlines();renderCerts();
 }
 
 // ---------- quick moves ----------
@@ -594,6 +640,11 @@ async function moveStage(id,to,btn){
 document.addEventListener("click",e=>{
   const t=e.target;
   const mv=t.closest("[data-move]");if(mv){moveApp(mv.dataset.move,mv.dataset.to,mv);return}
+  const mp=t.closest("[data-maybe-promote]");if(mp){maybeMove(mp.dataset.maybePromote,"Promoted");return}
+  const md=t.closest("[data-maybe-dismiss]");if(md){maybeMove(md.dataset.maybeDismiss,"Dismissed");return}
+  const mr=t.closest("[data-maybe-reopen]");if(mr){maybeMove(mr.dataset.maybeReopen,"Maybe");return}
+  const mf=t.closest("[data-maybe-filter]");if(mf){ui.maybeFilter=mf.dataset.maybeFilter;renderMaybes();return}
+  const fs=t.closest("[data-fu-sent]");if(fs){markFollowSent(fs.dataset.fuSent,fs);return}
   const sm=t.closest("[data-stage-move]");if(sm){moveStage(sm.dataset.stageMove,sm.dataset.to,sm);return}
   const ty=t.closest("[data-type]");if(ty){ui.appType=ty.dataset.type;renderApplications();return}
   const f=t.closest("[data-filter]");if(f){ui.appFilter=f.dataset.filter;renderApplications();return}
@@ -622,7 +673,7 @@ function openForm(col,id){
   const sch=SCHEMA[col];const rec=id?state[col].find(r=>r.id===id):null;if(id&&!rec)return;
   editing={col,id,rec};
   const dis=!canWrite();
-  const defaults={status:col==="certs"?"Not started":col==="todos"?"To do":"Saved",priority:"Medium",kind:"Coffee chat",calendar:"Dashboard only",stage:"Request sent",job_type:ui.appType==="All"?"Full-time":ui.appType,tier:"2",type:sch.fields.find(f=>f[0]==="type")?.[3].opts[0],last_update:today()};
+  const defaults={status:col==="certs"?"Not started":col==="todos"?"To do":col==="maybes"?"Maybe":"Saved",found:today(),priority:"Medium",kind:"Coffee chat",calendar:"Dashboard only",stage:"Request sent",job_type:ui.appType==="All"?"Full-time":ui.appType,tier:"2",type:sch.fields.find(f=>f[0]==="type")?.[3].opts[0],last_update:today()};
   const valOf=(k)=>{if(!rec)return defaults[k]??"";if(col==="applications"&&k==="job_type")return jobType(rec);if(col==="outreach"&&k==="stage")return stageOf(rec);return rec[k]};
   $("#dlg-title").textContent=(id?(dis?"View ":"Edit "):"Add ")+sch.one;
   $("#dlg-body").innerHTML=sch.fields.map(([k,label,type,o={}])=>{
